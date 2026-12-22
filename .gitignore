@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Temporary test outputs, screenshots, and logs
+*.log
+*.png
+*.jpg
+*.jpeg
+*.webp
+tmp/
+temp/
+.pytest_cache/
+playwright-report/
+test-results/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

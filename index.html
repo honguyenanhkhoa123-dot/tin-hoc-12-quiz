@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tin học 12 — Luyện Đề Mastery (616 câu)</title>
+  <meta name="description" content="Ứng dụng luyện trắc nghiệm và đúng/sai Tin học 12 theo cơ chế làm đúng mới qua câu." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%232563eb'/%3E%3Cpath d='M18 33l9 9 19-20' fill='none' stroke='%23ffffff' stroke-width='6.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- ==================== LOBBY VIEW ==================== -->
+    <section id="view-lobby" class="view view-lobby" aria-label="Trang chủ luyện tập">
+      <header class="topbar">
+        <div class="container topbar-inner">
+          <div class="brand">
+            <span class="brand-icon" aria-hidden="true">✓</span>
+            <div class="brand-text">
+              <h1 class="brand-title">Tin học 12 Mastery</h1>
+              <p class="brand-sub">Đúng mới qua câu · Sai làm lại đến khi đúng</p>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <div class="pill-stat" id="lobby-mastery-pill" title="Tổng số câu đã vượt qua">
+              <span class="pill-dot"></span>
+              <span id="lobby-mastery-pill-text">0 / 616 đã qua</span>
+            </div>
+            <button type="button" class="icon-btn" id="theme-toggle-lobby" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển giao diện Sáng / Tối">
+              <span class="theme-icon" aria-hidden="true">☾</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="container lobby-main">
+        <!-- Hero Stats -->
+        <section class="hero-card" aria-label="Tổng quan tiến độ">
+          <div class="hero-left">
+            <span class="hero-kicker">NGÂN HÀNG ÔN TẬP TIN HỌC 12</span>
+            <h2 class="hero-heading">Làm chủ 616 câu hỏi theo cơ chế Mastery</h2>
+            <p class="hero-desc">
+              Chọn sai sẽ báo ngay để bạn làm lại cho đến khi đúng mới mở khóa câu tiếp theo.
+              Câu Đúng/Sai phải đạt đủ 4/4 mệnh đề mới qua.
+            </p>
+          </div>
+          <div class="hero-stats">
+            <div class="stat-tile">
+              <span class="stat-label">Đã vượt qua</span>
+              <strong class="stat-value" id="stat-mastered">0 / 616</strong>
+              <div class="mini-bar"><div class="mini-bar-fill" id="stat-mastered-bar" style="width: 0%"></div></div>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label">Đúng ngay lần đầu</span>
+              <strong class="stat-value" id="stat-accuracy">—</strong>
+              <span class="stat-sub" id="stat-accuracy-sub">Chưa có lượt làm</span>
+            </div>
+            <div class="stat-tile stat-tile-warn">
+              <span class="stat-label">Câu từng làm sai</span>
+              <strong class="stat-value" id="stat-missed">0</strong>
+              <span class="stat-sub">Tự động lưu để ôn lại</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Session Options Bar -->
+        <section class="options-bar" aria-label="Tùy chọn phiên luyện tập">
+          <div class="options-group">
+            <span class="options-label">Dạng câu hỏi:</span>
+            <div class="segmented" role="radiogroup" aria-label="Lọc dạng câu hỏi" id="filter-segmented">
+              <button type="button" class="seg-btn active" data-filter="all" aria-pressed="true">Tất cả</button>
+              <button type="button" class="seg-btn" data-filter="mcq" aria-pressed="false">Chỉ Trắc nghiệm</button>
+              <button type="button" class="seg-btn" data-filter="true_false" aria-pressed="false">Chỉ Đúng-Sai</button>
+            </div>
+          </div>
+          <div class="options-toggles">
+            <label class="toggle-chip">
+              <input type="checkbox" id="opt-shuffle-questions" />
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span>Trộn thứ tự câu</span>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="opt-shuffle-options" />
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span>Trộn đáp án A/B/C/D</span>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="opt-auto-next" />
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span>Tự động qua câu khi đúng</span>
+            </label>
+            <button type="button" class="btn-ghost-danger" id="btn-reset-progress" title="Xóa toàn bộ tiến độ lưu trên trình duyệt">
+              Đặt lại tiến độ
+            </button>
+          </div>
+        </section>
+
+        <!-- Quick Presets -->
+        <section class="section-block" aria-label="Bộ đề nhanh">
+          <div class="section-header">
+            <h3 class="section-title">Luyện nhanh theo phạm vi ôn tập</h3>
+            <span class="section-hint">Nhấn vào bộ đề để bắt đầu ngay</span>
+          </div>
+          <div class="preset-grid" id="preset-grid"></div>
+        </section>
+
+        <!-- Individual Lessons by Group -->
+        <section class="section-block" aria-label="Danh sách chuyên đề">
+          <div class="section-header">
+            <div>
+              <h3 class="section-title">Chọn từng bài học hoặc ghép nhiều chuyên đề</h3>
+              <span class="section-hint">Tick ô vuông để kết hợp tùy ý nhiều bài trong cùng một phiên luyện tập</span>
+            </div>
+            <div class="select-helpers">
+              <button type="button" class="btn-text" id="btn-select-all">Chọn tất cả</button>
+              <button type="button" class="btn-text" id="btn-clear-select">Bỏ chọn</button>
+            </div>
+          </div>
+          <div id="lesson-groups" class="lesson-groups"></div>
+        </section>
+      </main>
+
+      <!-- Floating Selection Dock -->
+      <div id="selection-dock" class="selection-dock hidden" role="region" aria-label="Thanh bắt đầu bộ đề tự chọn">
+        <div class="container selection-dock-inner">
+          <div class="selection-info">
+            <strong id="selection-count-text">Đã chọn 0 chuyên đề</strong>
+            <span id="selection-questions-text">0 câu phù hợp bộ lọc</span>
+          </div>
+          <div class="selection-actions">
+            <button type="button" class="btn-secondary" id="dock-clear-btn">Bỏ chọn</button>
+            <button type="button" class="btn-primary" id="dock-start-btn">Bắt đầu luyện tập →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== QUIZ VIEW ==================== -->
+    <section id="view-quiz" class="view view-quiz hidden" aria-label="Màn hình làm bài">
+      <header class="quiz-topbar">
+        <div class="container quiz-topbar-inner">
+          <div class="quiz-top-left">
+            <button type="button" class="btn-back" id="btn-back-lobby" aria-label="Quay về trang chủ">
+              ← Trang chủ
+            </button>
+            <div class="quiz-meta-title">
+              <strong id="quiz-session-title" class="quiz-title-text">Đang tải...</strong>
+              <span id="quiz-progress-text" class="quiz-progress-label">Câu 1 / 1</span>
+            </div>
+          </div>
+
+          <div class="quiz-top-right">
+            <span class="badge-live badge-streak" id="quiz-streak-badge" title="Chuỗi câu đúng ngay lần đầu liên tiếp">
+              🔥 0
+            </span>
+            <span class="badge-live badge-acc" id="quiz-acc-badge" title="Tỉ lệ đúng ngay lần thử đầu tiên">
+              🎯 —
+            </span>
+            <label class="mini-auto-toggle" title="Tự động chuyển sang câu tiếp theo sau khi trả lời đúng">
+              <input type="checkbox" id="quiz-auto-next" />
+              <span>Tự qua câu</span>
+            </label>
+            <button type="button" class="btn-nav-toggle" id="btn-toggle-nav" aria-expanded="false" aria-controls="nav-drawer">
+              Danh sách (<span id="nav-mastered-count">0</span>/<span id="nav-total-count">0</span>)
+            </button>
+            <button type="button" class="icon-btn" id="theme-toggle-quiz" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển giao diện Sáng / Tối">
+              <span class="theme-icon" aria-hidden="true">☾</span>
+            </button>
+          </div>
+        </div>
+        <div class="quiz-progress-track" aria-hidden="true">
+          <div class="quiz-progress-fill" id="quiz-progress-bar" style="width: 0%"></div>
+        </div>
+      </header>
+
+      <!-- Collapsible Question Navigator Drawer -->
+      <aside id="nav-drawer" class="nav-drawer hidden" aria-label="Điều hướng câu hỏi">
+        <div class="container nav-drawer-inner">
+          <div class="nav-drawer-header">
+            <div class="nav-legend">
+              <span class="legend-item"><i class="dot dot-mastered"></i>Đã qua</span>
+              <span class="legend-item"><i class="dot dot-current"></i>Đang làm</span>
+              <span class="legend-item"><i class="dot dot-missed"></i>Sai lần đầu</span>
+              <span class="legend-item"><i class="dot dot-unvisited"></i>Chưa làm</span>
+            </div>
+            <button type="button" class="btn-text" id="btn-close-nav">Đóng ✕</button>
+          </div>
+          <div id="nav-grid" class="nav-grid"></div>
+        </div>
+      </aside>
+
+      <main class="container quiz-main">
+        <article class="question-card" id="question-card" aria-live="polite">
+          <div class="q-header">
+            <div class="q-badges">
+              <span class="q-num-badge" id="q-num-badge">Câu 1</span>
+              <span class="q-section-badge" id="q-section-badge">Bài 1</span>
+              <span class="q-type-badge" id="q-type-badge">Trắc nghiệm</span>
+            </div>
+            <span class="q-status-pill hidden" id="q-status-pill"></span>
+          </div>
+
+          <h2 class="q-stem" id="q-stem"></h2>
+
+          <!-- MCQ Container -->
+          <div id="mcq-container" class="mcq-list hidden" role="group" aria-label="Các phương án trả lời"></div>
+
+          <!-- True/False Container -->
+          <div id="tf-container" class="tf-list hidden" role="group" aria-label="Các mệnh đề Đúng Sai"></div>
+
+          <!-- Feedback Banner -->
+          <div id="feedback-banner" class="feedback-banner hidden" role="status" aria-live="assertive"></div>
+
+          <!-- Explanation Box (only shown after passing) -->
+          <div id="explanation-box" class="explanation-box hidden">
+            <div class="explanation-title">Giải thích chi tiết</div>
+            <div class="explanation-body" id="explanation-body"></div>
+          </div>
+
+          <!-- Action Footer -->
+          <div class="q-actions">
+            <div class="q-actions-left">
+              <button type="button" class="btn-secondary hidden" id="btn-tf-check" disabled>
+                Kiểm tra (0/4)
+              </button>
+              <span class="shortcut-hint" id="shortcut-hint">Phím tắt: A–D / 1–4 · Enter qua câu</span>
+            </div>
+            <div class="q-actions-right">
+              <button type="button" class="btn-primary btn-next" id="btn-next-question" disabled>
+                Câu tiếp theo →
+              </button>
+            </div>
+          </div>
+        </article>
+      </main>
+    </section>
+
+    <!-- ==================== SUMMARY VIEW ==================== -->
+    <section id="view-summary" class="view view-summary hidden" aria-label="Tổng kết phiên luyện tập">
+      <header class="topbar">
+        <div class="container topbar-inner">
+          <div class="brand">
+            <span class="brand-icon" aria-hidden="true">✓</span>
+            <div class="brand-text">
+              <h1 class="brand-title">Tin học 12 Mastery</h1>
+              <p class="brand-sub">Hoàn thành phiên luyện tập</p>
+            </div>
+          </div>
+          <button type="button" class="icon-btn" id="theme-toggle-summary" aria-label="Chuyển giao diện Sáng / Tối">
+            <span class="theme-icon" aria-hidden="true">☾</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="container summary-main">
+        <div class="summary-card">
+          <div class="summary-trophy" aria-hidden="true">🏆</div>
+          <span class="hero-kicker">HOÀN THÀNH XUẤT SẮC</span>
+          <h2 class="summary-title" id="summary-session-title">Phiên luyện tập</h2>
+          <p class="summary-subtitle" id="summary-subtitle">Bạn đã chinh phục 100% câu hỏi trong phiên này.</p>
+
+          <div class="summary-stats">
+            <div class="sum-stat">
+              <span class="sum-label">Đã vượt qua</span>
+              <strong class="sum-value" id="sum-mastered">0 / 0</strong>
+            </div>
+            <div class="sum-stat">
+              <span class="sum-label">Đúng ngay lần đầu</span>
+              <strong class="sum-value" id="sum-accuracy">100%</strong>
+              <span class="sum-sub" id="sum-first-try-count">0 / 0 câu</span>
+            </div>
+            <div class="sum-stat">
+              <span class="sum-label">Số lần thử lại</span>
+              <strong class="sum-value" id="sum-retries">0</strong>
+            </div>
+            <div class="sum-stat">
+              <span class="sum-label">Chuỗi đúng dài nhất</span>
+              <strong class="sum-value" id="sum-best-streak">0</strong>
+            </div>
+          </div>
+
+          <div class="summary-actions">
+            <button type="button" class="btn-warn hidden" id="btn-retry-missed">
+              Luyện lại 0 câu từng sai
+            </button>
+            <button type="button" class="btn-primary" id="btn-restart-session">
+              Làm lại bộ đề này
+            </button>
+            <button type="button" class="btn-secondary" id="btn-summary-lobby">
+              ← Về trang chủ
+            </button>
+          </div>
+        </div>
+      </main>
+    </section>
+
+    <!-- Loading & Error Overlay -->
+    <div id="loading-overlay" class="loading-overlay" role="status">
+      <div class="spinner" aria-hidden="true"></div>
+      <p id="loading-text">Đang tải ngân hàng 616 câu hỏi...</p>
+    </div>
+
+    <!-- Custom Confirm Modal -->
+    <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-box">
+        <h3 id="modal-title" class="modal-title">Đặt lại toàn bộ tiến độ?</h3>
+        <p id="modal-desc" class="modal-desc">
+          Thao tác này sẽ xóa toàn bộ danh sách câu đã vượt qua, câu từng làm sai và thống kê độ chính xác trên trình duyệt này.
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" id="modal-cancel">Hủy</button>
+          <button type="button" class="btn-danger" id="modal-confirm">Xóa tiến độ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

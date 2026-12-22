@@ -1,0 +1,1282 @@
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "tin12_mastery_state_v1";
+  const HTML_TAG_REGEX = /<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/g;
+
+  const DEFAULT_STORE = {
+    theme: "light",
+    settings: {
+      filterType: "all",
+      shuffleQuestions: false,
+      shuffleOptions: false,
+      autoNext: false,
+    },
+    mastered: {},
+    missed: {},
+    firstTry: {},
+  };
+
+  let bank = null;
+  let sectionMap = new Map();
+  let questionMap = new Map();
+  let store = loadStore();
+  let selectedSectionIds = new Set();
+  let session = null;
+
+  // ---------- DOM Cache ----------
+  const dom = {
+    loadingOverlay: document.getElementById("loading-overlay"),
+    loadingText: document.getElementById("loading-text"),
+
+    viewLobby: document.getElementById("view-lobby"),
+    viewQuiz: document.getElementById("view-quiz"),
+    viewSummary: document.getElementById("view-summary"),
+
+    themeButtons: [
+      document.getElementById("theme-toggle-lobby"),
+      document.getElementById("theme-toggle-quiz"),
+      document.getElementById("theme-toggle-summary"),
+    ],
+
+    lobbyMasteryPillText: document.getElementById("lobby-mastery-pill-text"),
+    statMastered: document.getElementById("stat-mastered"),
+    statMasteredBar: document.getElementById("stat-mastered-bar"),
+    statAccuracy: document.getElementById("stat-accuracy"),
+    statAccuracySub: document.getElementById("stat-accuracy-sub"),
+    statMissed: document.getElementById("stat-missed"),
+
+    filterSegmented: document.getElementById("filter-segmented"),
+    optShuffleQuestions: document.getElementById("opt-shuffle-questions"),
+    optShuffleOptions: document.getElementById("opt-shuffle-options"),
+    optAutoNext: document.getElementById("opt-auto-next"),
+    btnResetProgress: document.getElementById("btn-reset-progress"),
+
+    presetGrid: document.getElementById("preset-grid"),
+    lessonGroups: document.getElementById("lesson-groups"),
+    btnSelectAll: document.getElementById("btn-select-all"),
+    btnClearSelect: document.getElementById("btn-clear-select"),
+
+    selectionDock: document.getElementById("selection-dock"),
+    selectionCountText: document.getElementById("selection-count-text"),
+    selectionQuestionsText: document.getElementById("selection-questions-text"),
+    dockClearBtn: document.getElementById("dock-clear-btn"),
+    dockStartBtn: document.getElementById("dock-start-btn"),
+
+    btnBackLobby: document.getElementById("btn-back-lobby"),
+    quizSessionTitle: document.getElementById("quiz-session-title"),
+    quizProgressText: document.getElementById("quiz-progress-text"),
+    quizProgressBar: document.getElementById("quiz-progress-bar"),
+    quizStreakBadge: document.getElementById("quiz-streak-badge"),
+    quizAccBadge: document.getElementById("quiz-acc-badge"),
+    quizAutoNext: document.getElementById("quiz-auto-next"),
+    btnToggleNav: document.getElementById("btn-toggle-nav"),
+    navMasteredCount: document.getElementById("nav-mastered-count"),
+    navTotalCount: document.getElementById("nav-total-count"),
+    navDrawer: document.getElementById("nav-drawer"),
+    btnCloseNav: document.getElementById("btn-close-nav"),
+    navGrid: document.getElementById("nav-grid"),
+
+    questionCard: document.getElementById("question-card"),
+    qNumBadge: document.getElementById("q-num-badge"),
+    qSectionBadge: document.getElementById("q-section-badge"),
+    qTypeBadge: document.getElementById("q-type-badge"),
+    qStatusPill: document.getElementById("q-status-pill"),
+    qStem: document.getElementById("q-stem"),
+    mcqContainer: document.getElementById("mcq-container"),
+    tfContainer: document.getElementById("tf-container"),
+    feedbackBanner: document.getElementById("feedback-banner"),
+    explanationBox: document.getElementById("explanation-box"),
+    explanationBody: document.getElementById("explanation-body"),
+    btnTfCheck: document.getElementById("btn-tf-check"),
+    shortcutHint: document.getElementById("shortcut-hint"),
+    btnNextQuestion: document.getElementById("btn-next-question"),
+
+    summarySessionTitle: document.getElementById("summary-session-title"),
+    summarySubtitle: document.getElementById("summary-subtitle"),
+    sumMastered: document.getElementById("sum-mastered"),
+    sumAccuracy: document.getElementById("sum-accuracy"),
+    sumFirstTryCount: document.getElementById("sum-first-try-count"),
+    sumRetries: document.getElementById("sum-retries"),
+    sumBestStreak: document.getElementById("sum-best-streak"),
+    btnRetryMissed: document.getElementById("btn-retry-missed"),
+    btnRestartSession: document.getElementById("btn-restart-session"),
+    btnSummaryLobby: document.getElementById("btn-summary-lobby"),
+
+    modalBackdrop: document.getElementById("modal-backdrop"),
+    modalCancel: document.getElementById("modal-cancel"),
+    modalConfirm: document.getElementById("modal-confirm"),
+  };
+
+  // ---------- Safe Storage ----------
+  function loadStore() {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return structuredCloneCompat(DEFAULT_STORE);
+      const parsed = JSON.parse(raw);
+      return {
+        theme: parsed.theme === "dark" ? "dark" : "light",
+        settings: {
+          filterType: ["all", "mcq", "true_false"].includes(parsed.settings?.filterType)
+            ? parsed.settings.filterType
+            : "all",
+          shuffleQuestions: Boolean(parsed.settings?.shuffleQuestions),
+          shuffleOptions: Boolean(parsed.settings?.shuffleOptions),
+          autoNext: Boolean(parsed.settings?.autoNext),
+        },
+        mastered: isPlainObj(parsed.mastered) ? parsed.mastered : {},
+        missed: isPlainObj(parsed.missed) ? parsed.missed : {},
+        firstTry: isPlainObj(parsed.firstTry) ? parsed.firstTry : {},
+      };
+    } catch {
+      return structuredCloneCompat(DEFAULT_STORE);
+    }
+  }
+
+  function saveStore() {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    } catch {
+      // Ignore storage quota or private mode failures
+    }
+  }
+
+  function isPlainObj(v) {
+    return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  }
+
+  function structuredCloneCompat(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  // ---------- Safe DOM Formatting (Zero innerHTML) ----------
+  function renderFormattedText(container, text) {
+    container.textContent = "";
+    const str = String(text ?? "");
+    if (!str) return;
+
+    HTML_TAG_REGEX.lastIndex = 0;
+    let lastIndex = 0;
+    let match;
+    while ((match = HTML_TAG_REGEX.exec(str)) !== null) {
+      if (match.index > lastIndex) {
+        container.appendChild(document.createTextNode(str.slice(lastIndex, match.index)));
+      }
+      const codeEl = document.createElement("code");
+      codeEl.className = "code-chip";
+      codeEl.textContent = match[0];
+      container.appendChild(codeEl);
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < str.length) {
+      container.appendChild(document.createTextNode(str.slice(lastIndex)));
+    }
+  }
+
+  function shuffleArray(arr) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+
+  // ---------- Theme ----------
+  function applyTheme(theme) {
+    store.theme = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", store.theme);
+    const iconChar = store.theme === "dark" ? "☀" : "☾";
+    dom.themeButtons.forEach((btn) => {
+      if (!btn) return;
+      const iconSpan = btn.querySelector(".theme-icon");
+      if (iconSpan) iconSpan.textContent = iconChar;
+    });
+    saveStore();
+  }
+
+  function toggleTheme() {
+    applyTheme(store.theme === "dark" ? "light" : "dark");
+  }
+
+  // ---------- View Switching ----------
+  function showView(name) {
+    clearAutoNextTimer();
+    dom.viewLobby.classList.toggle("hidden", name !== "lobby");
+    dom.viewQuiz.classList.toggle("hidden", name !== "quiz");
+    dom.viewSummary.classList.toggle("hidden", name !== "summary");
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function clearAutoNextTimer() {
+    if (session && session.autoNextTimer) {
+      window.clearTimeout(session.autoNextTimer);
+      session.autoNextTimer = null;
+    }
+  }
+
+  // ---------- Data Filtering Helpers ----------
+  function getQuestionsForScope(sectionIds, filterType) {
+    const idSet = new Set(sectionIds);
+    return bank.questions.filter((q) => {
+      if (!idSet.has(q.sectionId)) return false;
+      if (filterType === "mcq" && q.type !== "mcq") return false;
+      if (filterType === "true_false" && q.type !== "true_false") return false;
+      return true;
+    });
+  }
+
+  function getMissedQuestionList(filterType) {
+    const list = [];
+    for (const q of bank.questions) {
+      if (!store.missed[q.id]) continue;
+      if (filterType === "mcq" && q.type !== "mcq") continue;
+      if (filterType === "true_false" && q.type !== "true_false") continue;
+      list.push(q);
+    }
+    return list;
+  }
+
+  // ---------- Lobby Rendering ----------
+  function syncSettingsUI() {
+    dom.filterSegmented.querySelectorAll(".seg-btn").forEach((btn) => {
+      const active = btn.dataset.filter === store.settings.filterType;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    dom.optShuffleQuestions.checked = store.settings.shuffleQuestions;
+    dom.optShuffleOptions.checked = store.settings.shuffleOptions;
+    dom.optAutoNext.checked = store.settings.autoNext;
+    dom.quizAutoNext.checked = store.settings.autoNext;
+  }
+
+  function renderLobby() {
+    syncSettingsUI();
+    renderLobbyStats();
+    renderPresets();
+    renderLessonGroups();
+    updateSelectionDock();
+  }
+
+  function renderLobbyStats() {
+    const total = bank.stats.total;
+    let masteredCount = 0;
+    let firstTryPass = 0;
+    let firstTryTotal = 0;
+    let missedCount = 0;
+
+    for (const q of bank.questions) {
+      if (store.mastered[q.id]) masteredCount++;
+      if (store.missed[q.id]) missedCount++;
+      const ft = store.firstTry[q.id];
+      if (ft === "pass") {
+        firstTryPass++;
+        firstTryTotal++;
+      } else if (ft === "fail") {
+        firstTryTotal++;
+      }
+    }
+
+    const pctMastered = total ? Math.round((masteredCount / total) * 100) : 0;
+    dom.lobbyMasteryPillText.textContent = `${masteredCount} / ${total} đã qua`;
+    dom.statMastered.textContent = `${masteredCount} / ${total}`;
+    dom.statMasteredBar.style.width = `${pctMastered}%`;
+
+    if (firstTryTotal > 0) {
+      const pctAcc = Math.round((firstTryPass / firstTryTotal) * 100);
+      dom.statAccuracy.textContent = `${pctAcc}%`;
+      dom.statAccuracySub.textContent = `${firstTryPass}/${firstTryTotal} câu đúng ngay lần 1`;
+    } else {
+      dom.statAccuracy.textContent = "—";
+      dom.statAccuracySub.textContent = "Chưa có lượt làm";
+    }
+
+    dom.statMissed.textContent = String(missedCount);
+  }
+
+  function renderPresets() {
+    dom.presetGrid.textContent = "";
+
+    for (const preset of bank.presets) {
+      const effectiveFilter = preset.filterType === "true_false" ? "true_false" : store.settings.filterType;
+      const qs = getQuestionsForScope(preset.sectionIds, effectiveFilter);
+      const masteredInPreset = qs.filter((q) => store.mastered[q.id]).length;
+
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "preset-card";
+      card.dataset.presetId = preset.id;
+      card.disabled = qs.length === 0;
+
+      const top = document.createElement("div");
+      top.className = "preset-top";
+
+      const badge = document.createElement("span");
+      badge.className = "preset-badge";
+      badge.textContent = preset.shortTitle;
+
+      const count = document.createElement("span");
+      count.className = "preset-count";
+      count.textContent = `${qs.length} câu`;
+
+      top.append(badge, count);
+
+      const title = document.createElement("h4");
+      title.className = "preset-title";
+      title.textContent = preset.title;
+
+      const desc = document.createElement("p");
+      desc.className = "preset-desc";
+      desc.textContent = preset.description;
+
+      const footer = document.createElement("div");
+      footer.className = "preset-footer";
+
+      const prog = document.createElement("span");
+      prog.textContent = `Đã qua: ${masteredInPreset}/${qs.length}`;
+
+      const cta = document.createElement("span");
+      cta.className = "preset-cta";
+      cta.textContent = "Luyện ngay →";
+
+      footer.append(prog, cta);
+      card.append(top, title, desc, footer);
+
+      card.addEventListener("click", () => {
+        startSession({
+          title: preset.title,
+          mode: "preset",
+          presetId: preset.id,
+          sectionIds: preset.sectionIds,
+          filterType: effectiveFilter,
+        });
+      });
+
+      dom.presetGrid.appendChild(card);
+    }
+
+    // 5th Dynamic Preset: Review Missed Questions
+    const missedQs = getMissedQuestionList(store.settings.filterType);
+    const allMissedCount = getMissedQuestionList("all").length;
+    const missedCard = document.createElement("button");
+    missedCard.type = "button";
+    missedCard.className = "preset-card preset-card-missed";
+    missedCard.dataset.presetId = "missed";
+    missedCard.disabled = missedQs.length === 0;
+
+    const top = document.createElement("div");
+    top.className = "preset-top";
+
+    const badge = document.createElement("span");
+    badge.className = "preset-badge";
+    badge.textContent = "Ôn câu sai";
+
+    const count = document.createElement("span");
+    count.className = "preset-count";
+    count.textContent = `${missedQs.length} câu`;
+
+    top.append(badge, count);
+
+    const title = document.createElement("h4");
+    title.className = "preset-title";
+    title.textContent = "Ôn lại câu từng làm sai";
+
+    const desc = document.createElement("p");
+    desc.className = "preset-desc";
+    if (allMissedCount === 0) {
+      desc.textContent = "Chưa có câu sai nào — quá đỉnh! Các câu sai ở lần đầu sẽ tự động gom vào đây.";
+    } else if (missedQs.length === 0) {
+      desc.textContent = `Bạn có ${allMissedCount} câu từng sai nhưng không thuộc bộ lọc hiện tại.`;
+    } else {
+      desc.textContent = "Tập trung xử lý các câu từng sai lần đầu. Làm đúng ngay lần 1 sẽ xóa khỏi danh sách này.";
+    }
+
+    const footer = document.createElement("div");
+    footer.className = "preset-footer";
+
+    const prog = document.createElement("span");
+    prog.textContent = allMissedCount > 0 ? `Tổng câu sai: ${allMissedCount}` : "Sạch bóng câu sai";
+
+    const cta = document.createElement("span");
+    cta.className = "preset-cta";
+    cta.textContent = missedQs.length > 0 ? "Ôn ngay →" : "Trống";
+
+    footer.append(prog, cta);
+    missedCard.append(top, title, desc, footer);
+
+    missedCard.addEventListener("click", () => {
+      startSession({
+        title: "Ôn lại câu từng làm sai",
+        mode: "missed",
+        filterType: store.settings.filterType,
+      });
+    });
+
+    dom.presetGrid.appendChild(missedCard);
+  }
+
+  function renderLessonGroups() {
+    dom.lessonGroups.textContent = "";
+
+    for (const group of bank.groups) {
+      const groupSections = bank.sections.filter((s) => s.group === group.id);
+      if (groupSections.length === 0) continue;
+
+      const block = document.createElement("div");
+      block.className = "group-block";
+
+      const heading = document.createElement("div");
+      heading.className = "group-heading";
+
+      const pill = document.createElement("span");
+      pill.className = "group-pill";
+      pill.textContent = group.badge;
+
+      const h4 = document.createElement("h4");
+      h4.className = "group-title";
+      h4.textContent = group.title;
+
+      heading.append(pill, h4);
+      block.appendChild(heading);
+
+      const grid = document.createElement("div");
+      grid.className = "lesson-grid";
+
+      for (const sec of groupSections) {
+        const secQs = bank.questions.filter((q) => q.sectionId === sec.id);
+        const filteredQs = getQuestionsForScope([sec.id], store.settings.filterType);
+        const masteredCnt = secQs.filter((q) => store.mastered[q.id]).length;
+        const pct = secQs.length ? Math.round((masteredCnt / secQs.length) * 100) : 0;
+
+        let ftPass = 0;
+        let ftTotal = 0;
+        for (const q of secQs) {
+          if (store.firstTry[q.id] === "pass") {
+            ftPass++;
+            ftTotal++;
+          } else if (store.firstTry[q.id] === "fail") {
+            ftTotal++;
+          }
+        }
+
+        const card = document.createElement("div");
+        card.className = "lesson-card";
+        if (selectedSectionIds.has(sec.id)) card.classList.add("selected");
+        card.dataset.sectionId = sec.id;
+
+        const top = document.createElement("div");
+        top.className = "lesson-card-top";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.className = "lesson-check";
+        checkbox.checked = selectedSectionIds.has(sec.id);
+        checkbox.setAttribute("aria-label", `Chọn ${sec.title}`);
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) selectedSectionIds.add(sec.id);
+          else selectedSectionIds.delete(sec.id);
+          card.classList.toggle("selected", checkbox.checked);
+          updateSelectionDock();
+        });
+
+        const info = document.createElement("div");
+        info.className = "lesson-info";
+
+        const titleEl = document.createElement("h5");
+        titleEl.className = "lesson-title";
+        titleEl.textContent = sec.title;
+
+        const meta = document.createElement("div");
+        meta.className = "lesson-meta";
+
+        const chipMcq = document.createElement("span");
+        chipMcq.className = "meta-chip";
+        chipMcq.textContent = `${sec.mcqCount} Trắc nghiệm`;
+        meta.appendChild(chipMcq);
+
+        if (sec.tfCount > 0) {
+          const chipTf = document.createElement("span");
+          chipTf.className = "meta-chip";
+          chipTf.textContent = `${sec.tfCount} Đúng/Sai`;
+          meta.appendChild(chipTf);
+        }
+
+        info.append(titleEl, meta);
+        top.append(checkbox, info);
+
+        const progRow = document.createElement("div");
+        progRow.className = "lesson-progress-row";
+
+        const progText = document.createElement("span");
+        progText.textContent = `${masteredCnt}/${sec.totalCount} đã qua (${pct}%)`;
+        progRow.appendChild(progText);
+
+        if (ftTotal > 0) {
+          const accEl = document.createElement("span");
+          accEl.className = "lesson-acc";
+          accEl.textContent = `Lần đầu: ${Math.round((ftPass / ftTotal) * 100)}%`;
+          progRow.appendChild(accEl);
+        }
+
+        const bar = document.createElement("div");
+        bar.className = "mini-bar";
+        const barFill = document.createElement("div");
+        barFill.className = "mini-bar-fill";
+        barFill.style.width = `${pct}%`;
+        bar.appendChild(barFill);
+
+        const footer = document.createElement("div");
+        footer.className = "lesson-card-footer";
+
+        const startBtn = document.createElement("button");
+        startBtn.type = "button";
+        startBtn.className = "btn-lesson-start";
+        startBtn.disabled = filteredQs.length === 0;
+        startBtn.textContent =
+          filteredQs.length > 0 ? `Luyện ngay (${filteredQs.length}) →` : "Không có câu theo bộ lọc";
+        startBtn.addEventListener("click", () => {
+          startSession({
+            title: sec.title,
+            mode: "custom",
+            sectionIds: [sec.id],
+            filterType: store.settings.filterType,
+          });
+        });
+
+        footer.appendChild(startBtn);
+        card.append(top, progRow, bar, footer);
+        grid.appendChild(card);
+      }
+
+      block.appendChild(grid);
+      dom.lessonGroups.appendChild(block);
+    }
+  }
+
+  function updateSelectionDock() {
+    const count = selectedSectionIds.size;
+    if (count === 0) {
+      dom.selectionDock.classList.add("hidden");
+      return;
+    }
+    const qs = getQuestionsForScope([...selectedSectionIds], store.settings.filterType);
+    dom.selectionDock.classList.remove("hidden");
+    dom.selectionCountText.textContent = `Đã chọn ${count} chuyên đề`;
+    dom.selectionQuestionsText.textContent = `${qs.length} câu hỏi phù hợp bộ lọc hiện tại`;
+    dom.dockStartBtn.disabled = qs.length === 0;
+  }
+
+  // ---------- Quiz Session Lifecycle ----------
+  function buildSessionItems(questions) {
+    const list = store.settings.shuffleQuestions ? shuffleArray(questions) : questions.slice();
+    return list.map((q) => {
+      let displayOptions = null;
+      if (q.type === "mcq") {
+        const ordered = store.settings.shuffleOptions ? shuffleArray(q.options) : q.options.slice();
+        displayOptions = ordered.map((opt, idx) => ({
+          displayKey: "ABCD"[idx],
+          origKey: opt.key,
+          text: opt.text,
+          isCorrect: opt.key === q.answer,
+        }));
+      }
+      return {
+        question: q,
+        displayOptions,
+        wrongOrigKeys: [],
+        tfSelected: [null, null, null, null],
+        tfLocked: [false, false, false, false],
+        tfWrongRows: [false, false, false, false],
+        tfLastWrongPick: [null, null, null, null],
+        attempts: 0,
+        missedFirstTry: false,
+        passed: false,
+        visited: false,
+      };
+    });
+  }
+
+  function startSession(config) {
+    let qs = [];
+    if (config.mode === "explicit") {
+      qs = config.questionIds.map((id) => questionMap.get(id)).filter(Boolean);
+    } else if (config.mode === "missed") {
+      qs = getMissedQuestionList(config.filterType || "all");
+    } else {
+      qs = getQuestionsForScope(config.sectionIds || [], config.filterType || "all");
+    }
+
+    if (qs.length === 0) return;
+
+    session = {
+      title: config.title,
+      config,
+      items: buildSessionItems(qs),
+      currentIndex: 0,
+      streak: 0,
+      bestStreak: 0,
+      totalRetries: 0,
+      autoNextTimer: null,
+    };
+
+    dom.navDrawer.classList.add("hidden");
+    dom.btnToggleNav.setAttribute("aria-expanded", "false");
+    dom.quizAutoNext.checked = store.settings.autoNext;
+
+    showView("quiz");
+    renderCurrentQuestion({ animate: false });
+  }
+
+  function getMasteredInSessionCount() {
+    if (!session) return 0;
+    return session.items.reduce((acc, it) => acc + (it.passed ? 1 : 0), 0);
+  }
+
+  function getSessionAccuracyStats() {
+    if (!session) return { pass: 0, decided: 0 };
+    let pass = 0;
+    let decided = 0;
+    for (const it of session.items) {
+      if (it.passed || it.missedFirstTry) {
+        decided++;
+        if (!it.missedFirstTry && it.passed) pass++;
+      }
+    }
+    return { pass, decided };
+  }
+
+  function updateQuizTopbar() {
+    if (!session) return;
+    const total = session.items.length;
+    const mastered = getMasteredInSessionCount();
+    const pct = total ? Math.round((mastered / total) * 100) : 0;
+
+    dom.quizSessionTitle.textContent = session.title;
+    dom.quizProgressText.textContent = `Câu ${session.currentIndex + 1} / ${total} · Đã qua ${mastered}/${total}`;
+    dom.quizProgressBar.style.width = `${pct}%`;
+
+    dom.quizStreakBadge.textContent = `🔥 ${session.streak}`;
+    const { pass, decided } = getSessionAccuracyStats();
+    dom.quizAccBadge.textContent = decided > 0 ? `🎯 ${Math.round((pass / decided) * 100)}%` : "🎯 —";
+
+    dom.navMasteredCount.textContent = String(mastered);
+    dom.navTotalCount.textContent = String(total);
+  }
+
+  function renderNavGrid() {
+    if (!session) return;
+    dom.navGrid.textContent = "";
+    session.items.forEach((it, idx) => {
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.className = "nav-cell";
+      cell.textContent = String(idx + 1);
+      cell.setAttribute("aria-label", `Đi tới câu ${idx + 1}`);
+      if (it.passed) cell.classList.add("mastered");
+      if (idx === session.currentIndex) cell.classList.add("current");
+      if (it.missedFirstTry) cell.classList.add("had-miss");
+      cell.addEventListener("click", () => {
+        clearAutoNextTimer();
+        session.currentIndex = idx;
+        renderCurrentQuestion({ animate: false });
+      });
+      dom.navGrid.appendChild(cell);
+    });
+  }
+
+  function renderCurrentQuestion({ animate = false, shakeKey = null, shakeRows = [] } = {}) {
+    if (!session) return;
+    const item = session.items[session.currentIndex];
+    const q = item.question;
+    item.visited = true;
+
+    updateQuizTopbar();
+    if (!dom.navDrawer.classList.contains("hidden")) {
+      renderNavGrid();
+    }
+
+    const sec = sectionMap.get(q.sectionId);
+    dom.qNumBadge.textContent = `Câu ${session.currentIndex + 1} (Gốc #${q.number})`;
+    dom.qSectionBadge.textContent = sec ? sec.shortTitle : q.sectionId;
+    dom.qTypeBadge.textContent = q.type === "mcq" ? "Trắc nghiệm 4 lựa chọn" : "Đúng / Sai (4 mệnh đề)";
+
+    if (item.passed) {
+      dom.qStatusPill.className = "q-status-pill passed";
+      dom.qStatusPill.textContent = item.missedFirstTry ? "Đã qua (sau sửa sai) ✓" : "Đúng ngay lần đầu ✓";
+    } else if (item.missedFirstTry) {
+      dom.qStatusPill.className = "q-status-pill missed";
+      dom.qStatusPill.textContent = `Đang sửa lại (sai ${item.attempts} lần)`;
+    } else {
+      dom.qStatusPill.className = "q-status-pill hidden";
+      dom.qStatusPill.textContent = "";
+    }
+
+    renderFormattedText(dom.qStem, q.stem);
+
+    if (q.type === "mcq") {
+      dom.mcqContainer.classList.remove("hidden");
+      dom.tfContainer.classList.add("hidden");
+      dom.btnTfCheck.classList.add("hidden");
+      dom.shortcutHint.textContent = "Phím tắt: A–D hoặc 1–4 chọn đáp án · Enter qua câu";
+      renderMcqOptions(item, shakeKey, animate);
+    } else {
+      dom.mcqContainer.classList.add("hidden");
+      dom.tfContainer.classList.remove("hidden");
+      dom.btnTfCheck.classList.remove("hidden");
+      dom.shortcutHint.textContent = "Chọn đủ 4 mệnh đề rồi nhấn Kiểm tra (hoặc Enter)";
+      renderTfStatements(item, shakeRows, animate);
+    }
+
+    // Feedback & Explanation
+    if (item.passed) {
+      dom.feedbackBanner.className = "feedback-banner success";
+      if (q.type === "mcq") {
+        dom.feedbackBanner.textContent =
+          item.attempts === 0
+            ? "✓ Chính xác! Bạn trả lời đúng ngay lần đầu."
+            : `✓ Chính xác! Bạn đã vượt qua sau ${item.attempts + 1} lần thử.`;
+      } else {
+        dom.feedbackBanner.textContent =
+          item.attempts === 0
+            ? "✓ Xuất sắc! Đúng cả 4/4 mệnh đề ngay lần đầu."
+            : `✓ Đúng đủ 4/4 mệnh đề! Bạn đã vượt qua sau ${item.attempts + 1} lần kiểm tra.`;
+      }
+
+      if (q.explanation) {
+        dom.explanationBox.classList.remove("hidden");
+        renderFormattedText(dom.explanationBody, q.explanation);
+      } else {
+        dom.explanationBox.classList.add("hidden");
+        dom.explanationBody.textContent = "";
+      }
+    } else if (item.attempts > 0) {
+      dom.feedbackBanner.className = "feedback-banner error";
+      if (q.type === "mcq") {
+        dom.feedbackBanner.textContent =
+          item.attempts === 1
+            ? "✕ Chưa đúng — chọn lại đến khi đúng mới qua!"
+            : `✕ Chưa đúng (lần thử ${item.attempts}) — chọn lại đến khi đúng mới qua!`;
+      } else {
+        const lockedCount = item.tfLocked.filter(Boolean).length;
+        dom.feedbackBanner.textContent = `✕ Đúng ${lockedCount}/4 ý — sửa lại ý sai cho đến khi đúng đủ 4/4 mới được qua!`;
+      }
+      dom.explanationBox.classList.add("hidden");
+      dom.explanationBody.textContent = "";
+    } else {
+      dom.feedbackBanner.className = "feedback-banner hidden";
+      dom.feedbackBanner.textContent = "";
+      dom.explanationBox.classList.add("hidden");
+      dom.explanationBody.textContent = "";
+    }
+
+    // Next Button State (STRICT Mastery Gate)
+    const allPassed = getMasteredInSessionCount() === session.items.length;
+    dom.btnNextQuestion.disabled = !item.passed;
+    dom.btnNextQuestion.textContent = allPassed ? "Xem kết quả →" : "Câu tiếp theo →";
+  }
+
+  function renderMcqOptions(item, shakeKey, animatePass) {
+    dom.mcqContainer.textContent = "";
+    item.displayOptions.forEach((opt) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mcq-option";
+      btn.dataset.origKey = opt.origKey;
+      btn.dataset.displayKey = opt.displayKey;
+
+      const isWrongClicked = item.wrongOrigKeys.includes(opt.origKey);
+      if (isWrongClicked) {
+        btn.classList.add("wrong");
+        btn.disabled = true;
+      }
+      if (item.passed) {
+        btn.disabled = true;
+        if (opt.isCorrect) {
+          btn.classList.add("correct");
+          if (animatePass) btn.classList.add("pop");
+        } else if (!isWrongClicked) {
+          btn.classList.add("muted-other");
+        }
+      }
+      if (shakeKey && opt.origKey === shakeKey) {
+        btn.classList.add("shake");
+      }
+
+      const keyBadge = document.createElement("span");
+      keyBadge.className = "opt-key";
+      keyBadge.textContent = opt.displayKey;
+
+      const body = document.createElement("span");
+      body.className = "opt-body";
+      renderFormattedText(body, opt.text);
+
+      const mark = document.createElement("span");
+      mark.className = "opt-mark";
+      mark.setAttribute("aria-hidden", "true");
+      if (item.passed && opt.isCorrect) {
+        mark.textContent = "✓";
+      } else if (isWrongClicked) {
+        mark.textContent = "✕";
+      }
+
+      btn.append(keyBadge, body, mark);
+
+      btn.addEventListener("click", () => handleMcqChoice(opt));
+      dom.mcqContainer.appendChild(btn);
+    });
+  }
+
+  function handleMcqChoice(opt) {
+    if (!session) return;
+    const item = session.items[session.currentIndex];
+    const q = item.question;
+    if (item.passed || item.wrongOrigKeys.includes(opt.origKey)) return;
+
+    if (!opt.isCorrect) {
+      if (item.attempts === 0) {
+        item.missedFirstTry = true;
+        store.missed[q.id] = true;
+        store.firstTry[q.id] = "fail";
+        session.streak = 0;
+      }
+      item.attempts += 1;
+      session.totalRetries += 1;
+      item.wrongOrigKeys.push(opt.origKey);
+      saveStore();
+      renderCurrentQuestion({ animate: false, shakeKey: opt.origKey });
+      return;
+    }
+
+    // Correct!
+    item.passed = true;
+    store.mastered[q.id] = true;
+    if (!item.missedFirstTry) {
+      session.streak += 1;
+      if (session.streak > session.bestStreak) session.bestStreak = session.streak;
+      delete store.missed[q.id];
+      store.firstTry[q.id] = "pass";
+    }
+    saveStore();
+    renderCurrentQuestion({ animate: true });
+    scheduleAutoNextIfEnabled(q);
+  }
+
+  function renderTfStatements(item, shakeRows, animatePass) {
+    dom.tfContainer.textContent = "";
+    const q = item.question;
+
+    q.sub_items.forEach((sub, idx) => {
+      const row = document.createElement("div");
+      row.className = "tf-row";
+      row.dataset.rowIndex = String(idx);
+
+      const isLocked = item.tfLocked[idx];
+      const isWrong = item.tfWrongRows[idx];
+      const selectedVal = item.tfSelected[idx];
+      const lastWrongVal = item.tfLastWrongPick[idx];
+
+      if (isLocked) {
+        row.classList.add("row-correct");
+        if (animatePass) row.classList.add("pop");
+      } else if (isWrong) {
+        row.classList.add("row-wrong");
+        if (shakeRows.includes(idx)) row.classList.add("shake");
+      }
+
+      const textWrap = document.createElement("div");
+      textWrap.className = "tf-text-wrap";
+
+      const labelEl = document.createElement("span");
+      labelEl.className = "tf-label";
+      labelEl.textContent = sub.label;
+
+      const textEl = document.createElement("div");
+      textEl.className = "tf-text";
+      renderFormattedText(textEl, sub.text);
+
+      if (isLocked) {
+        const badge = document.createElement("span");
+        badge.className = "tf-row-status";
+        badge.textContent = "✓ Chính xác";
+        textEl.appendChild(badge);
+      } else if (isWrong) {
+        const badge = document.createElement("span");
+        badge.className = "tf-row-status";
+        badge.textContent = "✕ Chọn lại";
+        textEl.appendChild(badge);
+      }
+
+      textWrap.append(labelEl, textEl);
+
+      const controls = document.createElement("div");
+      controls.className = "tf-controls";
+
+      [
+        { label: "Đúng", value: true },
+        { label: "Sai", value: false },
+      ].forEach(({ label, value }) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tf-btn";
+        btn.textContent = label;
+        btn.dataset.choice = value ? "true" : "false";
+        btn.disabled = isLocked || item.passed;
+
+        if (selectedVal === value) {
+          btn.classList.add("selected");
+          btn.setAttribute("aria-pressed", "true");
+        } else {
+          btn.setAttribute("aria-pressed", "false");
+          if (isWrong && lastWrongVal === value) {
+            btn.classList.add("was-wrong");
+          }
+        }
+
+        btn.addEventListener("click", () => {
+          if (item.passed || item.tfLocked[idx]) return;
+          item.tfSelected[idx] = value;
+          item.tfWrongRows[idx] = false;
+          item.tfLastWrongPick[idx] = null;
+          renderTfStatements(item, [], false);
+        });
+
+        controls.appendChild(btn);
+      });
+
+      row.append(textWrap, controls);
+      dom.tfContainer.appendChild(row);
+    });
+
+    updateTfCheckButton(item);
+  }
+
+  function updateTfCheckButton(item) {
+    if (item.passed) {
+      dom.btnTfCheck.classList.add("hidden");
+      return;
+    }
+    dom.btnTfCheck.classList.remove("hidden");
+    const chosenCount = item.tfSelected.filter((v) => v !== null).length;
+    dom.btnTfCheck.disabled = chosenCount < 4;
+    dom.btnTfCheck.textContent = chosenCount === 4 ? "Kiểm tra" : `Kiểm tra (${chosenCount}/4)`;
+  }
+
+  function handleTfCheck() {
+    if (!session) return;
+    const item = session.items[session.currentIndex];
+    const q = item.question;
+    if (item.passed || q.type !== "true_false") return;
+    if (item.tfSelected.some((v) => v === null)) return;
+
+    let correctCount = 0;
+    const wrongRowIndices = [];
+
+    q.sub_items.forEach((sub, idx) => {
+      if (item.tfSelected[idx] === sub.isTrue) {
+        item.tfLocked[idx] = true;
+        item.tfWrongRows[idx] = false;
+        item.tfLastWrongPick[idx] = null;
+        correctCount++;
+      } else {
+        item.tfWrongRows[idx] = true;
+        item.tfLastWrongPick[idx] = item.tfSelected[idx];
+        item.tfSelected[idx] = null; // Must actively pick again
+        wrongRowIndices.push(idx);
+      }
+    });
+
+    if (correctCount === 4) {
+      item.passed = true;
+      store.mastered[q.id] = true;
+      if (!item.missedFirstTry) {
+        session.streak += 1;
+        if (session.streak > session.bestStreak) session.bestStreak = session.streak;
+        delete store.missed[q.id];
+        store.firstTry[q.id] = "pass";
+      }
+      saveStore();
+      renderCurrentQuestion({ animate: true });
+      scheduleAutoNextIfEnabled(q);
+      return;
+    }
+
+    // Partial or all wrong -> retry loop
+    if (item.attempts === 0) {
+      item.missedFirstTry = true;
+      store.missed[q.id] = true;
+      store.firstTry[q.id] = "fail";
+      session.streak = 0;
+    }
+    item.attempts += 1;
+    session.totalRetries += 1;
+    saveStore();
+    renderCurrentQuestion({ animate: false, shakeRows: wrongRowIndices });
+  }
+
+  function scheduleAutoNextIfEnabled(q) {
+    clearAutoNextTimer();
+    if (!store.settings.autoNext || !session) return;
+    const delay = q.explanation ? 1700 : 900;
+    session.autoNextTimer = window.setTimeout(() => {
+      session.autoNextTimer = null;
+      handleNextQuestion();
+    }, delay);
+  }
+
+  function handleNextQuestion() {
+    if (!session) return;
+    clearAutoNextTimer();
+    const currentItem = session.items[session.currentIndex];
+    if (!currentItem.passed) return;
+
+    const allPassed = getMasteredInSessionCount() === session.items.length;
+    if (allPassed) {
+      renderSummary();
+      return;
+    }
+
+    // Advance sequentially if next exists; otherwise wrap to first unpassed
+    if (session.currentIndex + 1 < session.items.length) {
+      session.currentIndex += 1;
+    } else {
+      const nextUnpassed = session.items.findIndex((it) => !it.passed);
+      if (nextUnpassed !== -1) session.currentIndex = nextUnpassed;
+    }
+
+    renderCurrentQuestion({ animate: false });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  // ---------- Summary View ----------
+  function renderSummary() {
+    if (!session) return;
+    const total = session.items.length;
+    const firstTryRight = session.items.filter((it) => !it.missedFirstTry).length;
+    const missedIds = session.items.filter((it) => it.missedFirstTry).map((it) => it.question.id);
+    const acc = total ? Math.round((firstTryRight / total) * 100) : 100;
+
+    dom.summarySessionTitle.textContent = session.title;
+    dom.summarySubtitle.textContent =
+      missedIds.length === 0
+        ? "Tuyệt vời! Bạn trả lời đúng 100% ngay lần thử đầu tiên."
+        : `Bạn đã vượt qua toàn bộ ${total} câu hỏi. Còn ${missedIds.length} câu từng sai lần đầu nên ôn lại ngay!`;
+
+    dom.sumMastered.textContent = `${total} / ${total}`;
+    dom.sumAccuracy.textContent = `${acc}%`;
+    dom.sumFirstTryCount.textContent = `${firstTryRight} / ${total} câu`;
+    dom.sumRetries.textContent = String(session.totalRetries);
+    dom.sumBestStreak.textContent = String(session.bestStreak);
+
+    if (missedIds.length > 0) {
+      dom.btnRetryMissed.classList.remove("hidden");
+      dom.btnRetryMissed.textContent = `Luyện lại ${missedIds.length} câu từng sai`;
+      dom.btnRetryMissed.onclick = () => {
+        startSession({
+          title: `Ôn lại ${missedIds.length} câu từng sai`,
+          mode: "explicit",
+          questionIds: missedIds,
+        });
+      };
+    } else {
+      dom.btnRetryMissed.classList.add("hidden");
+      dom.btnRetryMissed.onclick = null;
+    }
+
+    showView("summary");
+  }
+
+  // ---------- Modal Helpers ----------
+  function openResetModal() {
+    dom.modalBackdrop.classList.remove("hidden");
+    dom.modalConfirm.focus();
+  }
+
+  function closeResetModal() {
+    dom.modalBackdrop.classList.add("hidden");
+  }
+
+  // ---------- Event Wiring ----------
+  function bindEvents() {
+    dom.themeButtons.forEach((btn) => {
+      if (btn) btn.addEventListener("click", toggleTheme);
+    });
+
+    dom.filterSegmented.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      store.settings.filterType = btn.dataset.filter;
+      saveStore();
+      renderLobby();
+    });
+
+    dom.optShuffleQuestions.addEventListener("change", () => {
+      store.settings.shuffleQuestions = dom.optShuffleQuestions.checked;
+      saveStore();
+    });
+
+    dom.optShuffleOptions.addEventListener("change", () => {
+      store.settings.shuffleOptions = dom.optShuffleOptions.checked;
+      saveStore();
+    });
+
+    dom.optAutoNext.addEventListener("change", () => {
+      store.settings.autoNext = dom.optAutoNext.checked;
+      dom.quizAutoNext.checked = store.settings.autoNext;
+      saveStore();
+    });
+
+    dom.quizAutoNext.addEventListener("change", () => {
+      store.settings.autoNext = dom.quizAutoNext.checked;
+      dom.optAutoNext.checked = store.settings.autoNext;
+      if (!store.settings.autoNext) clearAutoNextTimer();
+      saveStore();
+    });
+
+    dom.btnResetProgress.addEventListener("click", openResetModal);
+    dom.modalCancel.addEventListener("click", closeResetModal);
+    dom.modalBackdrop.addEventListener("click", (e) => {
+      if (e.target === dom.modalBackdrop) closeResetModal();
+    });
+    dom.modalConfirm.addEventListener("click", () => {
+      store.mastered = {};
+      store.missed = {};
+      store.firstTry = {};
+      saveStore();
+      closeResetModal();
+      renderLobby();
+    });
+
+    dom.btnSelectAll.addEventListener("click", () => {
+      bank.sections.forEach((s) => selectedSectionIds.add(s.id));
+      renderLessonGroups();
+      updateSelectionDock();
+    });
+
+    const clearSelection = () => {
+      selectedSectionIds.clear();
+      renderLessonGroups();
+      updateSelectionDock();
+    };
+    dom.btnClearSelect.addEventListener("click", clearSelection);
+    dom.dockClearBtn.addEventListener("click", clearSelection);
+
+    dom.dockStartBtn.addEventListener("click", () => {
+      const ids = bank.sections.map((s) => s.id).filter((id) => selectedSectionIds.has(id));
+      if (ids.length === 0) return;
+      const label =
+        ids.length === 1
+          ? sectionMap.get(ids[0]).title
+          : `Bộ đề tự chọn (${ids.length} chuyên đề)`;
+      startSession({
+        title: label,
+        mode: "custom",
+        sectionIds: ids,
+        filterType: store.settings.filterType,
+      });
+    });
+
+    dom.btnBackLobby.addEventListener("click", () => {
+      clearAutoNextTimer();
+      session = null;
+      renderLobby();
+      showView("lobby");
+    });
+
+    dom.btnToggleNav.addEventListener("click", () => {
+      const opening = dom.navDrawer.classList.contains("hidden");
+      dom.navDrawer.classList.toggle("hidden", !opening);
+      dom.btnToggleNav.setAttribute("aria-expanded", String(opening));
+      if (opening) renderNavGrid();
+    });
+
+    dom.btnCloseNav.addEventListener("click", () => {
+      dom.navDrawer.classList.add("hidden");
+      dom.btnToggleNav.setAttribute("aria-expanded", "false");
+    });
+
+    dom.btnTfCheck.addEventListener("click", handleTfCheck);
+    dom.btnNextQuestion.addEventListener("click", handleNextQuestion);
+
+    dom.btnRestartSession.addEventListener("click", () => {
+      if (!session) return;
+      startSession(session.config);
+    });
+
+    dom.btnSummaryLobby.addEventListener("click", () => {
+      session = null;
+      renderLobby();
+      showView("lobby");
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (!dom.modalBackdrop.classList.contains("hidden")) {
+          closeResetModal();
+          return;
+        }
+        if (!dom.navDrawer.classList.contains("hidden")) {
+          dom.navDrawer.classList.add("hidden");
+          dom.btnToggleNav.setAttribute("aria-expanded", "false");
+        }
+        return;
+      }
+
+      if (dom.viewQuiz.classList.contains("hidden") || !session) return;
+      if (!dom.modalBackdrop.classList.contains("hidden")) return;
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+
+      const item = session.items[session.currentIndex];
+      const q = item.question;
+      const key = e.key.toLowerCase();
+
+      if (e.key === "Enter") {
+        if (item.passed) {
+          e.preventDefault();
+          handleNextQuestion();
+        } else if (q.type === "true_false" && item.tfSelected.every((v) => v !== null)) {
+          e.preventDefault();
+          handleTfCheck();
+        }
+        return;
+      }
+
+      if (q.type === "mcq" && !item.passed) {
+        const map = { a: 0, b: 1, c: 2, d: 3, "1": 0, "2": 1, "3": 2, "4": 3 };
+        if (key in map) {
+          const opt = item.displayOptions[map[key]];
+          if (opt && !item.wrongOrigKeys.includes(opt.origKey)) {
+            e.preventDefault();
+            handleMcqChoice(opt);
+          }
+        }
+      }
+    });
+  }
+
+  // ---------- Bootstrap ----------
+  async function init() {
+    applyTheme(store.theme);
+    bindEvents();
+
+    try {
+      const resp = await fetch("./data/questions.json", { cache: "no-cache" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      bank = await resp.json();
+
+      sectionMap = new Map(bank.sections.map((s) => [s.id, s]));
+      questionMap = new Map(bank.questions.map((q) => [q.id, q]));
+
+      renderLobby();
+      dom.loadingOverlay.classList.add("hidden");
+      showView("lobby");
+    } catch (err) {
+      dom.loadingText.textContent =
+        "Không thể tải ./data/questions.json. Hãy mở qua HTTP server (ví dụ: python -m http.server) thay vì file://.";
+      console.error("Failed to load questions.json:", err);
+    }
+  }
+
+  init();
+})();
