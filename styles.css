@@ -126,6 +126,170 @@ input {
   padding: 0 20px;
 }
 
+/* ---------- In-App Browser Warning Banner ---------- */
+.inapp-banner {
+  background: var(--warn-bg);
+  border-bottom: 1px solid var(--warn-border);
+  color: var(--text);
+  position: relative;
+  z-index: 60;
+}
+
+.inapp-banner-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.inapp-banner-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.inapp-banner-icon {
+  color: var(--warn-solid);
+  font-size: 1.05rem;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+.inapp-banner-text {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.inapp-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-copy-link {
+  border: 1px solid var(--warn-solid);
+  background: var(--warn-solid);
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.14s;
+}
+
+.btn-copy-link:hover {
+  filter: brightness(1.06);
+}
+
+.btn-copy-link.copied {
+  background: var(--success-solid);
+  border-color: var(--success-solid);
+}
+
+.btn-inapp-dismiss {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--warn-border);
+  background: transparent;
+  color: var(--warn);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-inapp-dismiss:hover {
+  background: color-mix(in srgb, var(--warn-solid) 14%, transparent);
+}
+
+/* ---------- Active Session Resume Banner ---------- */
+.resume-banner {
+  margin-bottom: 18px;
+  background: linear-gradient(135deg, var(--primary-soft), var(--surface));
+  border: 1.5px solid var(--primary-border);
+  border-radius: var(--radius-md);
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-sm);
+}
+
+.resume-banner-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.resume-kicker {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: var(--primary);
+}
+
+.resume-title {
+  font-size: 1rem;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.resume-meta {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.resume-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-resume-go {
+  padding: 9px 16px;
+  font-size: 0.88rem;
+}
+
+.btn-resume-discard {
+  padding: 9px 12px;
+  font-size: 0.84rem;
+}
+
+/* ---------- Quiz Restore Toast ---------- */
+.quiz-toast {
+  margin-bottom: 14px;
+  padding: 10px 15px;
+  border-radius: 11px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary);
+  font-size: 0.86rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  animation: pop 0.25s ease;
+}
+
 /* ---------- Topbars ---------- */
 .topbar,
 .quiz-topbar {
@@ -199,6 +363,20 @@ input {
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.pill-streak {
+  color: var(--warn);
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  font-weight: 700;
+}
+
+.stat-streak-line {
+  margin-top: 2px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--warn);
 }
 
 .pill-dot {
@@ -780,13 +958,31 @@ input {
 .lesson-card-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px;
   margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.btn-lesson-redo {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.btn-lesson-redo:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--primary-border);
 }
 
 .btn-lesson-start {
-  margin-left: auto;
   border: 1px solid var(--primary-border);
   background: var(--primary-soft);
   color: var(--primary);
@@ -878,6 +1074,7 @@ input {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  margin-right: auto;
 }
 
 .quiz-title-text {
@@ -1671,7 +1868,7 @@ input {
 
   .brand-sub,
   .shortcut-hint,
-  .pill-stat {
+  .pill-stat:not(.pill-streak) {
     display: none;
   }
 
@@ -1700,8 +1897,57 @@ input {
     flex: 1;
   }
 
+  .quiz-topbar-inner {
+    flex-wrap: wrap;
+    row-gap: 7px;
+    column-gap: 4px;
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+
+  .btn-back {
+    order: 1;
+    padding: 5px 8px;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+
+  .quiz-top-right {
+    order: 2;
+    margin-left: auto;
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+
+  .quiz-top-right .icon-btn {
+    width: 31px;
+    height: 31px;
+    font-size: 0.92rem;
+  }
+
+  .quiz-meta-title {
+    order: 3;
+    flex: 1 0 100%;
+    margin-right: 0;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
   .quiz-title-text {
-    max-width: 150px;
+    max-width: 100%;
+    font-size: 0.88rem;
+  }
+
+  .badge-live {
+    padding: 4px 6px;
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+
+  .btn-nav-toggle {
+    padding: 5px 7px;
+    font-size: 0.73rem;
+    white-space: nowrap;
   }
 
   .mini-auto-toggle {
@@ -1714,6 +1960,20 @@ input {
   }
 
   .selection-actions {
+    justify-content: flex-end;
+  }
+
+  .resume-banner {
+    padding: 14px;
+  }
+
+  .resume-banner-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .inapp-banner-actions {
+    width: 100%;
     justify-content: flex-end;
   }
 }

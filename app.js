@@ -2,7 +2,9 @@
   "use strict";
 
   const STORAGE_KEY = "tin12_mastery_state_v1";
+  const INAPP_DISMISSED_KEY = "tin12_inapp_banner_dismissed";
   const HTML_TAG_REGEX = /<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/g;
+  const INAPP_UA_REGEX = /FBAN|FBAV|FB_IAB|Messenger|Zalo|Instagram|Line/i;
 
   const DEFAULT_STORE = {
     theme: "light",
@@ -15,6 +17,9 @@
     mastered: {},
     missed: {},
     firstTry: {},
+    streak: 0,
+    bestStreak: 0,
+    activeSession: null,
   };
 
   let bank = null;
@@ -23,11 +28,24 @@
   let store = loadStore();
   let selectedSectionIds = new Set();
   let session = null;
+  let toastTimer = null;
 
   // ---------- DOM Cache ----------
   const dom = {
     loadingOverlay: document.getElementById("loading-overlay"),
     loadingText: document.getElementById("loading-text"),
+
+    inappBanner: document.getElementById("inapp-banner"),
+    btnCopyLink: document.getElementById("btn-copy-link"),
+    btnInappDismiss: document.getElementById("btn-inapp-dismiss"),
+
+    resumeBanner: document.getElementById("resume-banner"),
+    resumeBannerTitle: document.getElementById("resume-banner-title"),
+    resumeBannerMeta: document.getElementById("resume-banner-meta"),
+    btnResumeSession: document.getElementById("btn-resume-session"),
+    btnDiscardSession: document.getElementById("btn-discard-session"),
+
+    quizToast: document.getElementById("quiz-toast"),
 
     viewLobby: document.getElementById("view-lobby"),
     viewQuiz: document.getElementById("view-quiz"),
@@ -39,11 +57,13 @@
       document.getElementById("theme-toggle-summary"),
     ],
 
+    lobbyStreakPillText: document.getElementById("lobby-streak-pill-text"),
     lobbyMasteryPillText: document.getElementById("lobby-mastery-pill-text"),
     statMastered: document.getElementById("stat-mastered"),
     statMasteredBar: document.getElementById("stat-mastered-bar"),
     statAccuracy: document.getElementById("stat-accuracy"),
     statAccuracySub: document.getElementById("stat-accuracy-sub"),
+    statStreakLine: document.getElementById("stat-streak-line"),
     statMissed: document.getElementById("stat-missed"),
 
     filterSegmented: document.getElementById("filter-segmented"),
@@ -114,6 +134,27 @@
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return structuredCloneCompat(DEFAULT_STORE);
       const parsed = JSON.parse(raw);
+      const firstTry = isPlainObj(parsed.firstTry) ? parsed.firstTry : {};
+      let streak = 0;
+      let bestStreak = 0;
+      if (parsed.streak === undefined) {
+        let passCount = 0;
+        let failCount = 0;
+        for (const v of Object.values(firstTry)) {
+          if (v === "pass") passCount++;
+          else if (v === "fail") failCount++;
+        }
+        if (passCount > 0 && failCount === 0) {
+          streak = passCount;
+          bestStreak = passCount;
+        }
+      } else {
+        streak = Number.isFinite(parsed.streak) ? Math.max(0, Math.floor(parsed.streak)) : 0;
+        bestStreak = Number.isFinite(parsed.bestStreak)
+          ? Math.max(streak, Math.floor(parsed.bestStreak))
+          : streak;
+      }
+
       return {
         theme: parsed.theme === "dark" ? "dark" : "light",
         settings: {
@@ -126,7 +167,13 @@
         },
         mastered: isPlainObj(parsed.mastered) ? parsed.mastered : {},
         missed: isPlainObj(parsed.missed) ? parsed.missed : {},
-        firstTry: isPlainObj(parsed.firstTry) ? parsed.firstTry : {},
+        firstTry,
+        streak,
+        bestStreak,
+        activeSession:
+          isPlainObj(parsed.activeSession) && Array.isArray(parsed.activeSession.questionIds)
+            ? parsed.activeSession
+            : null,
       };
     } catch {
       return structuredCloneCompat(DEFAULT_STORE);
@@ -215,6 +262,244 @@
     }
   }
 
+  function showQuizToast(message) {
+    if (!dom.quizToast) return;
+    if (toastTimer) {
+      window.clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    if (!message) {
+      dom.quizToast.classList.add("hidden");
+      dom.quizToast.textContent = "";
+      return;
+    }
+    dom.quizToast.textContent = `✓ ${message}`;
+    dom.quizToast.classList.remove("hidden");
+    toastTimer = window.setTimeout(() => {
+      dom.quizToast.classList.add("hidden");
+      toastTimer = null;
+    }, 5200);
+  }
+
+  // ---------- Active Session Persistence ----------
+  function persistActiveSession() {
+    if (!session || !Array.isArray(session.items) || session.items.length === 0) return;
+
+    const optionOrders = {};
+    const passedIds = [];
+    const missedInSessionIds = [];
+    const inProgress = {};
+
+    for (const it of session.items) {
+      const qid = it.question.id;
+      if (it.displayOptions) {
+        const keys = it.displayOptions.map((o) => o.origKey);
+        if (keys.join("") !== "ABCD") {
+          optionOrders[qid] = keys;
+        }
+      }
+      if (it.passed) passedIds.push(qid);
+      if (it.missedFirstTry) missedInSessionIds.push(qid);
+
+      const hasPartial =
+        !it.passed &&
+        (it.attempts > 0 ||
+          it.wrongOrigKeys.length > 0 ||
+          it.tfSelected.some((v) => v !== null) ||
+          it.tfLocked.some(Boolean));
+      if (hasPartial) {
+        inProgress[qid] = {
+          wrongOrigKeys: it.wrongOrigKeys.slice(),
+          tfSelected: it.tfSelected.slice(),
+          tfLocked: it.tfLocked.slice(),
+          tfWrongRows: it.tfWrongRows.slice(),
+          tfLastWrongPick: it.tfLastWrongPick.slice(),
+          attempts: it.attempts,
+        };
+      }
+    }
+
+    store.activeSession = {
+      title: session.title,
+      config: session.config,
+      questionIds: session.items.map((it) => it.question.id),
+      optionOrders,
+      currentIndex: session.currentIndex,
+      passedIds,
+      missedInSessionIds,
+      inProgress,
+      streak: session.streak,
+      bestStreak: session.bestStreak,
+      totalRetries: session.totalRetries,
+      updatedAt: Date.now(),
+    };
+    saveStore();
+  }
+
+  function clearActiveSession() {
+    store.activeSession = null;
+    saveStore();
+  }
+
+  function buildRestoredSession(saved) {
+    if (!isPlainObj(saved) || !Array.isArray(saved.questionIds) || saved.questionIds.length === 0) {
+      return null;
+    }
+
+    const passedSet = new Set(Array.isArray(saved.passedIds) ? saved.passedIds : []);
+    const missedSet = new Set(Array.isArray(saved.missedInSessionIds) ? saved.missedInSessionIds : []);
+    const optionOrders = isPlainObj(saved.optionOrders) ? saved.optionOrders : {};
+    const inProgress = isPlainObj(saved.inProgress) ? saved.inProgress : {};
+
+    const items = [];
+    for (const qid of saved.questionIds) {
+      const q = questionMap.get(qid);
+      if (!q) continue;
+
+      let displayOptions = null;
+      if (q.type === "mcq") {
+        const orderKeys = Array.isArray(optionOrders[qid]) ? optionOrders[qid] : null;
+        let ordered = q.options.slice();
+        if (orderKeys && orderKeys.length === q.options.length) {
+          const byKey = new Map(q.options.map((o) => [o.key, o]));
+          const mapped = orderKeys.map((k) => byKey.get(k)).filter(Boolean);
+          if (mapped.length === q.options.length) ordered = mapped;
+        }
+        displayOptions = ordered.map((opt, idx) => ({
+          displayKey: "ABCD"[idx],
+          origKey: opt.key,
+          text: opt.text,
+          isCorrect: opt.key === q.answer,
+        }));
+      }
+
+      const passed = passedSet.has(qid);
+      const missedFirstTry = missedSet.has(qid);
+      const partial = !passed && isPlainObj(inProgress[qid]) ? inProgress[qid] : null;
+
+      const safeBoolOrNull4 = (arr) =>
+        Array.isArray(arr) && arr.length === 4
+          ? arr.map((v) => (v === true ? true : v === false ? false : null))
+          : [null, null, null, null];
+      const safeBool4 = (arr) =>
+        Array.isArray(arr) && arr.length === 4 ? arr.map(Boolean) : [false, false, false, false];
+
+      let tfSelected = partial ? safeBoolOrNull4(partial.tfSelected) : [null, null, null, null];
+      let tfLocked = partial ? safeBool4(partial.tfLocked) : [false, false, false, false];
+      if (passed && q.type === "true_false") {
+        tfSelected = q.sub_items.map((sub) => sub.isTrue);
+        tfLocked = [true, true, true, true];
+      }
+
+      items.push({
+        question: q,
+        displayOptions,
+        wrongOrigKeys: partial && Array.isArray(partial.wrongOrigKeys) ? partial.wrongOrigKeys.slice() : [],
+        tfSelected,
+        tfLocked,
+        tfWrongRows: partial ? safeBool4(partial.tfWrongRows) : [false, false, false, false],
+        tfLastWrongPick: partial ? safeBoolOrNull4(partial.tfLastWrongPick) : [null, null, null, null],
+        attempts: partial && Number.isFinite(partial.attempts) ? Math.max(0, partial.attempts) : 0,
+        missedFirstTry,
+        passed,
+        visited: passed || Boolean(partial),
+      });
+    }
+
+    if (items.length === 0) return null;
+    const passedCount = items.reduce((acc, it) => acc + (it.passed ? 1 : 0), 0);
+    if (passedCount >= items.length) return null;
+
+    let currentIndex = Number.isInteger(saved.currentIndex) ? saved.currentIndex : 0;
+    if (currentIndex < 0 || currentIndex >= items.length) {
+      const firstUnpassed = items.findIndex((it) => !it.passed);
+      currentIndex = firstUnpassed >= 0 ? firstUnpassed : 0;
+    }
+
+    return {
+      title: String(saved.title || "Bài đang làm"),
+      config: isPlainObj(saved.config) ? saved.config : { title: String(saved.title || "Bài đang làm"), mode: "explicit", questionIds: items.map((it) => it.question.id) },
+      items,
+      currentIndex,
+      streak: store.streak,
+      bestStreak: Math.max(
+        store.bestStreak,
+        Number.isFinite(saved.bestStreak) ? Math.max(0, saved.bestStreak) : 0
+      ),
+      totalRetries: Number.isFinite(saved.totalRetries) ? Math.max(0, saved.totalRetries) : 0,
+      autoNextTimer: null,
+    };
+  }
+
+  function resumeFromSavedSession(toastPrefix) {
+    const restored = buildRestoredSession(store.activeSession);
+    if (!restored) {
+      clearActiveSession();
+      renderLobby();
+      return false;
+    }
+    session = restored;
+    dom.navDrawer.classList.add("hidden");
+    dom.btnToggleNav.setAttribute("aria-expanded", "false");
+    dom.quizAutoNext.checked = store.settings.autoNext;
+
+    showView("quiz");
+    renderCurrentQuestion({ animate: false });
+    persistActiveSession();
+    showQuizToast(`${toastPrefix} — tiếp tục từ Câu ${session.currentIndex + 1}/${session.items.length}`);
+    return true;
+  }
+
+  // ---------- In-App Browser Warning ----------
+  function initInAppBanner() {
+    if (!dom.inappBanner) return;
+    const ua = navigator.userAgent || "";
+    if (!INAPP_UA_REGEX.test(ua)) return;
+
+    try {
+      if (window.sessionStorage.getItem(INAPP_DISMISSED_KEY) === "1") return;
+    } catch {
+      // ignore
+    }
+    dom.inappBanner.classList.remove("hidden");
+  }
+
+  async function copyCurrentUrl() {
+    const url = window.location.href;
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = url;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (dom.btnCopyLink) {
+      dom.btnCopyLink.textContent = copied ? "✓ Đã sao chép!" : "Đã chọn link";
+      dom.btnCopyLink.classList.toggle("copied", copied);
+      window.setTimeout(() => {
+        dom.btnCopyLink.textContent = "Sao chép link";
+        dom.btnCopyLink.classList.remove("copied");
+      }, 2200);
+    }
+  }
+
   // ---------- Data Filtering Helpers ----------
   function getQuestionsForScope(sectionIds, filterType) {
     const idSet = new Set(sectionIds);
@@ -252,10 +537,27 @@
 
   function renderLobby() {
     syncSettingsUI();
+    renderResumeBanner();
     renderLobbyStats();
     renderPresets();
     renderLessonGroups();
     updateSelectionDock();
+  }
+
+  function renderResumeBanner() {
+    if (!dom.resumeBanner) return;
+    const saved = store.activeSession;
+    const preview = saved ? buildRestoredSession(saved) : null;
+    if (!preview) {
+      if (saved) clearActiveSession();
+      dom.resumeBanner.classList.add("hidden");
+      return;
+    }
+    const total = preview.items.length;
+    const passedCount = preview.items.reduce((acc, it) => acc + (it.passed ? 1 : 0), 0);
+    dom.resumeBannerTitle.textContent = `Tiếp tục bài đang làm: ${preview.title}`;
+    dom.resumeBannerMeta.textContent = `${passedCount}/${total} câu đã qua · Đang ở Câu ${preview.currentIndex + 1}/${total}`;
+    dom.resumeBanner.classList.remove("hidden");
   }
 
   function renderLobbyStats() {
@@ -278,6 +580,9 @@
     }
 
     const pctMastered = total ? Math.round((masteredCount / total) * 100) : 0;
+    if (dom.lobbyStreakPillText) {
+      dom.lobbyStreakPillText.textContent = `🔥 ${store.streak}`;
+    }
     dom.lobbyMasteryPillText.textContent = `${masteredCount} / ${total} đã qua`;
     dom.statMastered.textContent = `${masteredCount} / ${total}`;
     dom.statMasteredBar.style.width = `${pctMastered}%`;
@@ -289,6 +594,19 @@
     } else {
       dom.statAccuracy.textContent = "—";
       dom.statAccuracySub.textContent = "Chưa có lượt làm";
+    }
+
+    if (dom.statStreakLine) {
+      if (store.streak > 0 || store.bestStreak > 0) {
+        dom.statStreakLine.classList.remove("hidden");
+        dom.statStreakLine.textContent =
+          store.bestStreak > store.streak
+            ? `🔥 Chuỗi: ${store.streak} · Kỷ lục: ${store.bestStreak}`
+            : `🔥 Chuỗi hiện tại: ${store.streak}`;
+      } else {
+        dom.statStreakLine.classList.add("hidden");
+        dom.statStreakLine.textContent = "";
+      }
     }
 
     dom.statMissed.textContent = String(missedCount);
@@ -337,7 +655,16 @@
 
       const cta = document.createElement("span");
       cta.className = "preset-cta";
-      cta.textContent = "Luyện ngay →";
+      const remainingPreset = qs.length - masteredInPreset;
+      if (qs.length === 0) {
+        cta.textContent = "Trống";
+      } else if (masteredInPreset > 0 && remainingPreset > 0) {
+        cta.textContent = `Tiếp tục (còn ${remainingPreset} câu) →`;
+      } else if (masteredInPreset === qs.length) {
+        cta.textContent = "Làm lại ↺";
+      } else {
+        cta.textContent = "Luyện ngay →";
+      }
 
       footer.append(prog, cta);
       card.append(top, title, desc, footer);
@@ -528,18 +855,47 @@
         const footer = document.createElement("div");
         footer.className = "lesson-card-footer";
 
+        const filteredMastered = filteredQs.filter((q) => store.mastered[q.id]).length;
+        const filteredRemaining = filteredQs.length - filteredMastered;
+
+        if (filteredQs.length > 0 && filteredMastered > 0 && filteredRemaining > 0) {
+          const redoBtn = document.createElement("button");
+          redoBtn.type = "button";
+          redoBtn.className = "btn-lesson-redo";
+          redoBtn.textContent = "↺ Làm lại";
+          redoBtn.title = "Làm lại từ Câu 1";
+          redoBtn.addEventListener("click", () => {
+            startSession({
+              title: sec.title,
+              mode: "custom",
+              sectionIds: [sec.id],
+              filterType: store.settings.filterType,
+              redoFromStart: true,
+            });
+          });
+          footer.appendChild(redoBtn);
+        }
+
         const startBtn = document.createElement("button");
         startBtn.type = "button";
         startBtn.className = "btn-lesson-start";
         startBtn.disabled = filteredQs.length === 0;
-        startBtn.textContent =
-          filteredQs.length > 0 ? `Luyện ngay (${filteredQs.length}) →` : "Không có câu theo bộ lọc";
+        if (filteredQs.length === 0) {
+          startBtn.textContent = "Không có câu theo bộ lọc";
+        } else if (filteredMastered > 0 && filteredRemaining > 0) {
+          startBtn.textContent = `Tiếp tục (còn ${filteredRemaining} câu) →`;
+        } else if (filteredRemaining === 0) {
+          startBtn.textContent = `↺ Làm lại (${filteredQs.length})`;
+        } else {
+          startBtn.textContent = `Luyện ngay (${filteredQs.length}) →`;
+        }
         startBtn.addEventListener("click", () => {
           startSession({
             title: sec.title,
             mode: "custom",
             sectionIds: [sec.id],
             filterType: store.settings.filterType,
+            redoFromStart: filteredRemaining === 0,
           });
         });
 
@@ -567,7 +923,7 @@
   }
 
   // ---------- Quiz Session Lifecycle ----------
-  function buildSessionItems(questions) {
+  function buildSessionItems(questions, { preserveMastered = false } = {}) {
     const list = store.settings.shuffleQuestions ? shuffleArray(questions) : questions.slice();
     return list.map((q) => {
       let displayOptions = null;
@@ -580,18 +936,27 @@
           isCorrect: opt.key === q.answer,
         }));
       }
+      const alreadyMastered = preserveMastered && Boolean(store.mastered[q.id]);
+      const tfSelected =
+        alreadyMastered && q.type === "true_false"
+          ? q.sub_items.map((sub) => sub.isTrue)
+          : [null, null, null, null];
+      const tfLocked =
+        alreadyMastered && q.type === "true_false"
+          ? [true, true, true, true]
+          : [false, false, false, false];
       return {
         question: q,
         displayOptions,
         wrongOrigKeys: [],
-        tfSelected: [null, null, null, null],
-        tfLocked: [false, false, false, false],
+        tfSelected,
+        tfLocked,
         tfWrongRows: [false, false, false, false],
         tfLastWrongPick: [null, null, null, null],
         attempts: 0,
         missedFirstTry: false,
-        passed: false,
-        visited: false,
+        passed: alreadyMastered,
+        visited: alreadyMastered,
       };
     });
   }
@@ -608,13 +973,23 @@
 
     if (qs.length === 0) return;
 
+    const canSmartResume =
+      !config.redoFromStart && config.mode !== "missed" && config.mode !== "explicit";
+    const masteredCount = canSmartResume ? qs.filter((q) => store.mastered[q.id]).length : 0;
+    const preserveMastered = canSmartResume && masteredCount > 0 && masteredCount < qs.length;
+
+    const items = buildSessionItems(qs, { preserveMastered });
+    const startIndex = preserveMastered
+      ? Math.max(0, items.findIndex((it) => !it.passed))
+      : 0;
+
     session = {
       title: config.title,
       config,
-      items: buildSessionItems(qs),
-      currentIndex: 0,
-      streak: 0,
-      bestStreak: 0,
+      items,
+      currentIndex: startIndex,
+      streak: store.streak,
+      bestStreak: store.bestStreak,
       totalRetries: 0,
       autoNextTimer: null,
     };
@@ -625,6 +1000,15 @@
 
     showView("quiz");
     renderCurrentQuestion({ animate: false });
+    persistActiveSession();
+
+    if (preserveMastered) {
+      showQuizToast(
+        `Tiếp tục từ Câu ${startIndex + 1}/${items.length} (đã giữ ${masteredCount} câu đã qua)`
+      );
+    } else {
+      showQuizToast("");
+    }
   }
 
   function getMasteredInSessionCount() {
@@ -678,6 +1062,7 @@
       cell.addEventListener("click", () => {
         clearAutoNextTimer();
         session.currentIndex = idx;
+        persistActiveSession();
         renderCurrentQuestion({ animate: false });
       });
       dom.navGrid.appendChild(cell);
@@ -838,11 +1223,12 @@
         store.missed[q.id] = true;
         store.firstTry[q.id] = "fail";
         session.streak = 0;
+        store.streak = 0;
       }
       item.attempts += 1;
       session.totalRetries += 1;
       item.wrongOrigKeys.push(opt.origKey);
-      saveStore();
+      persistActiveSession();
       renderCurrentQuestion({ animate: false, shakeKey: opt.origKey });
       return;
     }
@@ -852,11 +1238,13 @@
     store.mastered[q.id] = true;
     if (!item.missedFirstTry) {
       session.streak += 1;
+      store.streak = session.streak;
+      if (store.streak > store.bestStreak) store.bestStreak = store.streak;
       if (session.streak > session.bestStreak) session.bestStreak = session.streak;
       delete store.missed[q.id];
       store.firstTry[q.id] = "pass";
     }
-    saveStore();
+    persistActiveSession();
     renderCurrentQuestion({ animate: true });
     scheduleAutoNextIfEnabled(q);
   }
@@ -937,6 +1325,7 @@
           item.tfSelected[idx] = value;
           item.tfWrongRows[idx] = false;
           item.tfLastWrongPick[idx] = null;
+          persistActiveSession();
           renderTfStatements(item, [], false);
         });
 
@@ -990,11 +1379,13 @@
       store.mastered[q.id] = true;
       if (!item.missedFirstTry) {
         session.streak += 1;
+        store.streak = session.streak;
+        if (store.streak > store.bestStreak) store.bestStreak = store.streak;
         if (session.streak > session.bestStreak) session.bestStreak = session.streak;
         delete store.missed[q.id];
         store.firstTry[q.id] = "pass";
       }
-      saveStore();
+      persistActiveSession();
       renderCurrentQuestion({ animate: true });
       scheduleAutoNextIfEnabled(q);
       return;
@@ -1006,10 +1397,11 @@
       store.missed[q.id] = true;
       store.firstTry[q.id] = "fail";
       session.streak = 0;
+      store.streak = 0;
     }
     item.attempts += 1;
     session.totalRetries += 1;
-    saveStore();
+    persistActiveSession();
     renderCurrentQuestion({ animate: false, shakeRows: wrongRowIndices });
   }
 
@@ -1031,18 +1423,25 @@
 
     const allPassed = getMasteredInSessionCount() === session.items.length;
     if (allPassed) {
+      clearActiveSession();
       renderSummary();
       return;
     }
 
-    // Advance sequentially if next exists; otherwise wrap to first unpassed
-    if (session.currentIndex + 1 < session.items.length) {
-      session.currentIndex += 1;
-    } else {
-      const nextUnpassed = session.items.findIndex((it) => !it.passed);
-      if (nextUnpassed !== -1) session.currentIndex = nextUnpassed;
+    // Advance to the next unpassed question after currentIndex (wrapping around)
+    let nextIdx = -1;
+    for (let i = session.currentIndex + 1; i < session.items.length; i++) {
+      if (!session.items[i].passed) {
+        nextIdx = i;
+        break;
+      }
     }
+    if (nextIdx === -1) {
+      nextIdx = session.items.findIndex((it) => !it.passed);
+    }
+    if (nextIdx !== -1) session.currentIndex = nextIdx;
 
+    persistActiveSession();
     renderCurrentQuestion({ animate: false });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1141,10 +1540,42 @@
       store.mastered = {};
       store.missed = {};
       store.firstTry = {};
+      store.streak = 0;
+      store.bestStreak = 0;
+      store.activeSession = null;
+      session = null;
       saveStore();
       closeResetModal();
       renderLobby();
     });
+
+    if (dom.btnCopyLink) {
+      dom.btnCopyLink.addEventListener("click", copyCurrentUrl);
+    }
+
+    if (dom.btnInappDismiss) {
+      dom.btnInappDismiss.addEventListener("click", () => {
+        dom.inappBanner.classList.add("hidden");
+        try {
+          window.sessionStorage.setItem(INAPP_DISMISSED_KEY, "1");
+        } catch {
+          // ignore
+        }
+      });
+    }
+
+    if (dom.btnResumeSession) {
+      dom.btnResumeSession.addEventListener("click", () => {
+        resumeFromSavedSession("Đã quay lại bài đang làm");
+      });
+    }
+
+    if (dom.btnDiscardSession) {
+      dom.btnDiscardSession.addEventListener("click", () => {
+        clearActiveSession();
+        renderLobby();
+      });
+    }
 
     dom.btnSelectAll.addEventListener("click", () => {
       bank.sections.forEach((s) => selectedSectionIds.add(s.id));
@@ -1177,6 +1608,11 @@
 
     dom.btnBackLobby.addEventListener("click", () => {
       clearAutoNextTimer();
+      if (session) {
+        const allPassed = getMasteredInSessionCount() === session.items.length;
+        if (allPassed) clearActiveSession();
+        else persistActiveSession();
+      }
       session = null;
       renderLobby();
       showView("lobby");
@@ -1199,13 +1635,24 @@
 
     dom.btnRestartSession.addEventListener("click", () => {
       if (!session) return;
-      startSession(session.config);
+      startSession({ ...session.config, redoFromStart: true });
     });
 
     dom.btnSummaryLobby.addEventListener("click", () => {
       session = null;
       renderLobby();
       showView("lobby");
+    });
+
+    // Persist session reliably on mobile tab suspend / switch / close
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden" && session) {
+        persistActiveSession();
+      }
+    });
+
+    window.addEventListener("pagehide", () => {
+      if (session) persistActiveSession();
     });
 
     // Keyboard shortcuts
@@ -1258,6 +1705,7 @@
   // ---------- Bootstrap ----------
   async function init() {
     applyTheme(store.theme);
+    initInAppBanner();
     bindEvents();
 
     try {
@@ -1270,6 +1718,10 @@
 
       renderLobby();
       dom.loadingOverlay.classList.add("hidden");
+
+      if (store.activeSession && resumeFromSavedSession("Đã khôi phục tiến độ")) {
+        return;
+      }
       showView("lobby");
     } catch (err) {
       dom.loadingText.textContent =
