@@ -3,7 +3,9 @@
 
   const STORAGE_KEY = "tin12_mastery_state_v1";
   const INAPP_DISMISSED_KEY = "tin12_inapp_banner_dismissed";
+  const DATA_URL = "./data/questions.json?v=3";
   const HTML_TAG_REGEX = /<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/g;
+  const CODE_FENCE_REGEX = /```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```/g;
   const INAPP_UA_REGEX = /FBAN|FBAV|FB_IAB|Messenger|Zalo|Instagram|Line/i;
 
   const DEFAULT_STORE = {
@@ -59,6 +61,7 @@
 
     lobbyStreakPillText: document.getElementById("lobby-streak-pill-text"),
     lobbyMasteryPillText: document.getElementById("lobby-mastery-pill-text"),
+    heroHeading: document.getElementById("hero-heading"),
     statMastered: document.getElementById("stat-mastered"),
     statMasteredBar: document.getElementById("stat-mastered-bar"),
     statAccuracy: document.getElementById("stat-accuracy"),
@@ -197,26 +200,86 @@
   }
 
   // ---------- Safe DOM Formatting (Zero innerHTML) ----------
-  function renderFormattedText(container, text) {
-    container.textContent = "";
+  function appendInlineWithChips(parent, text) {
     const str = String(text ?? "");
     if (!str) return;
-
     HTML_TAG_REGEX.lastIndex = 0;
     let lastIndex = 0;
     let match;
     while ((match = HTML_TAG_REGEX.exec(str)) !== null) {
       if (match.index > lastIndex) {
-        container.appendChild(document.createTextNode(str.slice(lastIndex, match.index)));
+        parent.appendChild(document.createTextNode(str.slice(lastIndex, match.index)));
       }
       const codeEl = document.createElement("code");
       codeEl.className = "code-chip";
       codeEl.textContent = match[0];
-      container.appendChild(codeEl);
+      parent.appendChild(codeEl);
       lastIndex = match.index + match[0].length;
     }
     if (lastIndex < str.length) {
-      container.appendChild(document.createTextNode(str.slice(lastIndex)));
+      parent.appendChild(document.createTextNode(str.slice(lastIndex)));
+    }
+  }
+
+  function appendProseWithBreaks(parent, text) {
+    const lines = String(text ?? "").split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      if (idx > 0) parent.appendChild(document.createElement("br"));
+      appendInlineWithChips(parent, line);
+    });
+  }
+
+  function renderFormattedText(container, text) {
+    container.textContent = "";
+    const str = String(text ?? "");
+    if (!str) return;
+
+    if (!str.includes("```")) {
+      appendProseWithBreaks(container, str);
+      return;
+    }
+
+    CODE_FENCE_REGEX.lastIndex = 0;
+    let lastIndex = 0;
+    let match;
+    while ((match = CODE_FENCE_REGEX.exec(str)) !== null) {
+      if (match.index > lastIndex) {
+        let before = str.slice(lastIndex, match.index);
+        if (lastIndex > 0) before = before.replace(/^\r?\n/, "");
+        before = before.replace(/\r?\n$/, "");
+        if (before) appendProseWithBreaks(container, before);
+      }
+
+      const lang = (match[1] || "").trim();
+      const codeText = (match[2] || "").replace(/\r?\n$/, "");
+
+      const wrap = document.createElement("div");
+      wrap.className = "code-block-wrap";
+
+      if (lang) {
+        const header = document.createElement("div");
+        header.className = "code-block-header";
+        const langBadge = document.createElement("span");
+        langBadge.className = "code-block-lang";
+        langBadge.textContent = lang.toUpperCase();
+        header.appendChild(langBadge);
+        wrap.appendChild(header);
+      }
+
+      const pre = document.createElement("pre");
+      pre.className = "code-block";
+      const code = document.createElement("code");
+      code.textContent = codeText;
+      pre.appendChild(code);
+      wrap.appendChild(pre);
+      container.appendChild(wrap);
+
+      lastIndex = match.index + match[0].length;
+    }
+
+    if (lastIndex < str.length) {
+      const after = str.slice(lastIndex).replace(/^\r?\n/, "");
+      if (after) appendProseWithBreaks(container, after);
     }
   }
 
@@ -1709,9 +1772,14 @@
     bindEvents();
 
     try {
-      const resp = await fetch("./data/questions.json", { cache: "no-cache" });
+      const resp = await fetch(DATA_URL, { cache: "no-cache" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       bank = await resp.json();
+
+      document.title = `Tin học 12 — Luyện Đề Mastery (${bank.stats.total} câu)`;
+      if (dom.heroHeading) {
+        dom.heroHeading.textContent = `Làm chủ ${bank.stats.total} câu hỏi theo cơ chế Mastery`;
+      }
 
       sectionMap = new Map(bank.sections.map((s) => [s.id, s]));
       questionMap = new Map(bank.questions.map((q) => [q.id, q]));
